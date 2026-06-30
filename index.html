@@ -1,10 +1,10 @@
-<!DOCTYPE html>
-<html>
-<head>
-<title>My First Website</title>
-</head>
-<body>
-<h1>Welcome to my website</h1>
-<p>Hello, World!</p>
+        function calcEqual() { try {
+            let result = eval(calcExpr);
+            calcHistory.textContent = calcExpr.replace(/\*/g, '×').replace(/\//g, '÷') + " =";
+            calcExpr = result.toString();
+            calcDisplay.textContent = result % 1 !== 0 ? Number(result.toFixed(6)).toLocaleString() : Number(result).toLocaleString();
+        } catch { calcDisplay.textContent = "Error"; calcExpr = ""; } }
+        function updateCalcUI() { calcDisplay.textContent = calcExpr === "" ? "0" : calcExpr.replace(/\*/g, '×').replace(/\//g, '÷'); }
+    </script>
 </body>
 </html>
