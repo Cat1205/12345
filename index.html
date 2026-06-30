@@ -1,3 +1,588 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>坪數與計算助手</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            background: linear-gradient(135deg, #e0eafc 0%, #cfdef3 100%);
+            background-attachment: fixed;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            min-height: 100vh;
+            margin: 0;
+            padding: 0;
+        }
+
+        .glass-card {
+            background: rgba(255, 255, 255, 0.4);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.5);
+            border-radius: 1.5rem;
+            box-shadow: 0 8px 32px 0 rgba(31, 38, 135, 0.1);
+        }
+
+        .glass-input {
+            background: rgba(255, 255, 255, 0.3);
+            border: 1px solid rgba(255, 255, 255, 0.4);
+            backdrop-filter: blur(4px);
+        }
+
+        .glass-input:focus {
+            background: rgba(255, 255, 255, 0.6);
+            border-color: rgba(59, 130, 246, 0.5);
+        }
+
+        .active-tab {
+            background: rgba(59, 130, 246, 0.9) !important;
+            color: white !important;
+            box-shadow: 0 4px 12px rgba(59, 130, 246, 0.3);
+            font-weight: 700;
+        }
+
+        .tab-curtain.active-tab { background: rgba(147, 51, 234, 0.9) !important; }
+        .tab-price.active-tab { background: rgba(217, 119, 6, 0.9) !important; }
+        .sub-tab.active-tab { background: rgba(71, 85, 105, 0.9) !important; }
+
+        .btn-confirm {
+            background: rgba(30, 64, 175, 0.9);
+            color: white;
+            box-shadow: 0 4px 14px rgba(30, 64, 175, 0.3);
+        }
+
+        .btn-confirm:disabled, .btn-undo:disabled, .btn-restore:disabled {
+            background: rgba(156, 163, 175, 0.4);
+            color: rgba(255, 255, 255, 0.6);
+            box-shadow: none;
+            cursor: not-allowed;
+            transform: none !important;
+        }
+
+        input::-webkit-outer-spin-button,
+        input::-webkit-inner-spin-button {
+            -webkit-appearance: none;
+            margin: 0;
+        }
+
+        .calc-btn {
+            @apply flex items-center justify-center text-2xl font-bold rounded-2xl transition-all duration-200 aspect-square;
+            background: rgba(255, 255, 255, 0.4);
+            border: 1px solid rgba(255, 255, 255, 0.5);
+            min-height: 70px;
+        }
+        .calc-btn:active {
+            @apply transform scale-95;
+            background: rgba(255, 255, 255, 0.7);
+        }
+        .calc-btn-op {
+            @apply bg-orange-500/30 text-orange-800 border-orange-300/50;
+        }
+        .calc-btn-eq {
+            @apply bg-blue-600 text-white border-transparent shadow-lg shadow-blue-500/30;
+        }
+        .calc-btn-clear {
+            @apply bg-red-500/10 text-red-600 border-red-200/50;
+        }
+
+        @keyframes modalShow {
+            from { opacity: 0; transform: translate(-50%, -60%) scale(0.9); }
+            to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+        }
+
+        #customAlert {
+            display: none;
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            z-index: 1000;
+        }
+
+        #customAlert.show-animation {
+            display: block;
+            animation: modalShow 0.3s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+        }
+
+        #overlay {
+            display: none;
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.4);
+            backdrop-filter: blur(4px);
+            z-index: 999;
+        }
+    </style>
+</head>
+<body class="py-10 px-4 sm:px-6 lg:px-8">
+
+    <div id="overlay"></div>
+    <div id="customAlert" class="glass-card p-8 w-80 text-center border-red-200 shadow-2xl">
+        <div class="flex justify-center mb-4">
+            <div class="bg-red-100 p-3 rounded-full">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8 text-red-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                </svg>
+            </div>
+        </div>
+        <h3 class="text-xl font-bold text-gray-800 mb-2">錯誤</h3>
+        <p class="text-gray-600 mb-6 font-medium">請先把數字清除</p>
+        <button onclick="closeAlert()" class="w-full py-3 bg-red-600 text-white rounded-xl font-bold hover:bg-red-700 transition-colors shadow-lg shadow-red-500/30">確定</button>
+    </div>
+
+    <div class="flex flex-col lg:flex-row gap-8 w-full max-w-6xl mx-auto items-start justify-center">
+        
+        <div class="glass-card w-full lg:flex-1 p-6 sm:p-8">
+            <h1 class="text-2xl font-bold text-center text-gray-800 mb-6">全能計算助手</h1>
+            
+            <div class="mb-4">
+                <label class="block text-xs font-bold text-gray-500 mb-2 ml-1">主要功能</label>
+                <div class="flex bg-white/30 p-1 rounded-xl backdrop-blur-sm border border-white/20">
+                    <button id="catGeneral" onclick="trySetCategory('general')" class="active-tab flex-1 py-1.5 text-xs rounded-lg transition-all duration-300">面積坪數</button>
+                    <button id="catCurtain" onclick="trySetCategory('curtain')" class="flex-1 py-1.5 text-xs rounded-lg text-gray-600 tab-curtain">窗簾才數</button>
+                    <button id="catPrice" onclick="trySetCategory('price')" class="flex-1 py-1.5 text-xs rounded-lg text-gray-600 tab-price">單價計算</button>
+                </div>
+            </div>
+
+            <div id="priceSubWrapper" class="mb-4 hidden">
+                <label class="block text-xs font-bold text-gray-500 mb-2 ml-1">單價類別</label>
+                <div class="flex bg-slate-200/40 p-1 rounded-xl border border-white/20">
+                    <button id="subTile" onclick="setSubCategory('tile')" class="active-tab sub-tab flex-1 py-1 text-xs rounded-lg transition-all">地磚</button>
+                    <button id="subCurtain" onclick="setSubCategory('curtain')" class="flex-1 py-1 text-xs rounded-lg text-gray-600 sub-tab transition-all">窗簾</button>
+                </div>
+            </div>
+
+            <div id="unitWrapper" class="mb-6">
+                <label class="block text-xs font-bold text-gray-500 mb-2 ml-1">計算單位</label>
+                <div class="flex bg-white/30 p-1 rounded-xl backdrop-blur-sm border border-white/20">
+                    <button id="unitCm" onclick="setUnit('cm')" class="active-tab flex-1 py-1.5 text-xs rounded-lg transition-all duration-300">公分</button>
+                    <button id="unitM" onclick="setUnit('m')" class="flex-1 py-1.5 text-xs rounded-lg text-gray-600">公尺</button>
+                    <button id="unitFt" onclick="setUnit('ft')" class="flex-1 py-1.5 text-xs rounded-lg text-gray-600">台尺</button>
+                </div>
+            </div>
+
+            <div class="space-y-4">
+                <div>
+                    <label id="labelL" class="block text-sm font-medium text-gray-700 mb-1">長度 (<span class="unit-label">公分</span>)</label>
+                    <input type="number" id="length" placeholder="請輸入數值" class="glass-input w-full px-4 py-3 rounded-xl outline-none text-lg">
+                </div>
+                <div>
+                    <label id="labelW" class="block text-sm font-medium text-gray-700 mb-1">寬度 (<span class="unit-label">公分</span>)</label>
+                    <input type="number" id="width" placeholder="請輸入數值" class="glass-input w-full px-4 py-3 rounded-xl outline-none text-lg">
+                </div>
+
+                <div id="tileExtraWrapper" class="hidden space-y-4 pt-2 border-t border-white/20">
+                    <div class="grid grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-xs font-bold text-gray-500 mb-1 ml-1">矽利康</label>
+                            <input type="number" id="extraSilicone" placeholder="金額" class="glass-input w-full px-3 py-2 rounded-xl outline-none text-base">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-gray-500 mb-1 ml-1">整地</label>
+                            <input type="number" id="extraLeveling" placeholder="金額" class="glass-input w-full px-3 py-2 rounded-xl outline-none text-base">
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-xs font-bold text-gray-500 mb-1 ml-1">壓條</label>
+                            <input type="number" id="extraStrip" placeholder="金額" class="glass-input w-full px-3 py-2 rounded-xl outline-none text-base">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-gray-500 mb-1 ml-1">感壓膠</label>
+                            <input type="number" id="extraGlue" placeholder="金額" class="glass-input w-full px-3 py-2 rounded-xl outline-none text-base">
+                        </div>
+                    </div>
+                </div>
+
+                <div id="priceAddonsWrapper" class="hidden space-y-4">
+                    <div>
+                        <label id="labelWage" class="block text-sm font-medium text-gray-700 mb-1">額外費用</label>
+                        <input type="number" id="wage" placeholder="請輸入金額" class="glass-input w-full px-4 py-3 rounded-xl outline-none text-lg">
+                    </div>
+                    <div>
+                        <label id="labelDiscount" class="block text-sm font-medium text-gray-700 mb-1 text-red-700">折扣金額</label>
+                        <input type="number" id="discount" placeholder="請輸入欲扣除金額" class="glass-input w-full px-4 py-3 rounded-xl outline-none text-lg border-red-200">
+                    </div>
+                </div>
+            </div>
+
+            <div class="mt-6 flex flex-col gap-3">
+                <button id="addBtn" onclick="addTotal()" disabled class="btn-confirm w-full py-4 px-6 rounded-xl font-bold hover:scale-[1.02] transition-all flex items-center justify-center gap-2">
+                    <svg id="confirmIcon" xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
+                    </svg>
+                    <span id="btnText">確認累加</span>
+                </button>
+
+                <button id="restoreBtn" onclick="restoreData()" disabled class="w-full py-3 px-6 rounded-xl font-bold text-white bg-green-600 transition-all flex items-center justify-center gap-2">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                    </svg>
+                    恢復數據
+                </button>
+                
+                <div class="flex justify-between items-center gap-4">
+                    <button id="undoBtn" onclick="undoLast()" disabled class="text-sm text-orange-600 font-bold flex items-center gap-1">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6" />
+                        </svg>
+                        回上一步
+                    </button>
+                    <button onclick="resetFields()" class="text-sm text-red-600 font-bold flex items-center gap-1">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                        </svg>
+                        全部清除
+                    </button>
+                </div>
+            </div>
+
+            <div id="resultCard" class="mt-4 p-6 bg-blue-600/10 rounded-2xl border border-blue-400/20 backdrop-blur-md transition-all duration-500">
+                <div class="flex flex-col items-center">
+                    <div class="w-full flex justify-between items-start mb-2">
+                        <div class="text-left">
+                            <p id="resultLabel" class="text-xs text-blue-700 font-bold uppercase tracking-wider">本次結果</p>
+                            <div class="flex items-baseline space-x-1">
+                                <span id="result" class="text-4xl font-black text-blue-800 tracking-tighter sm:text-5xl">0</span>
+                                <span id="unitSuffix" class="text-lg font-bold text-blue-800">坪</span>
+                            </div>
+                        </div>
+                        <div class="text-right">
+                            <p id="totalLabel" class="text-xs text-blue-700 font-bold uppercase tracking-wider">總計</p>
+                            <div class="flex items-baseline justify-end space-x-1">
+                                <span id="totalDisplay" class="text-2xl font-bold text-blue-600">0</span>
+                                <span id="totalSuffix" class="text-sm font-bold text-blue-600">坪</span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="w-full mt-4 pt-4 border-t border-blue-400/20 text-xs text-blue-700/80 text-center font-medium">
+                        <p id="formulaText">算式：(長 × 寬 × 0.3025) / 10000</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="glass-card w-full lg:w-[420px] p-6 flex flex-col shrink-0">
+            <h2 class="text-xl font-bold text-gray-700 mb-4 flex items-center gap-2">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 7h6m0 10v-3m-3 3h.01M9 17h.01M9 14h.01M12 14h.01M15 11h.01M12 11h.01M9 11h.01M7 21h10a2 2 0 002-2V5a2 2 0 00-2-2H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
+                </svg>
+                快速計算
+            </h2>
+            <div class="bg-white/40 p-6 rounded-2xl mb-6 border border-white/40 text-right shadow-inner">
+                <div id="calcHistory" class="text-sm text-gray-500 h-5 mb-1 truncate font-mono"></div>
+                <div id="calcDisplay" class="text-5xl font-bold text-gray-800 truncate tracking-tighter font-mono">0</div>
+            </div>
+            <div class="grid grid-cols-4 gap-3">
+                <button onclick="calcClear()" class="calc-btn calc-btn-clear col-span-2">AC</button>
+                <button onclick="calcInput('%')" class="calc-btn calc-btn-op">%</button>
+                <button onclick="calcInput('/')" class="calc-btn calc-btn-op">÷</button>
+                <button onclick="calcInput('7')" class="calc-btn">7</button>
+                <button onclick="calcInput('8')" class="calc-btn">8</button>
+                <button onclick="calcInput('9')" class="calc-btn">9</button>
+                <button onclick="calcInput('*')" class="calc-btn calc-btn-op">×</button>
+                <button onclick="calcInput('4')" class="calc-btn">4</button>
+                <button onclick="calcInput('5')" class="calc-btn">5</button>
+                <button onclick="calcInput('6')" class="calc-btn">6</button>
+                <button onclick="calcInput('-')" class="calc-btn calc-btn-op">−</button>
+                <button onclick="calcInput('1')" class="calc-btn">1</button>
+                <button onclick="calcInput('2')" class="calc-btn">2</button>
+                <button onclick="calcInput('3')" class="calc-btn">3</button>
+                <button onclick="calcInput('+')" class="calc-btn calc-btn-op">+</button>
+                <button onclick="calcToggleSign()" class="calc-btn text-lg">±</button>
+                <button onclick="calcInput('0')" class="calc-btn">0</button>
+                <button onclick="calcInput('.')" class="calc-btn">.</button>
+                <button onclick="calcEqual()" class="calc-btn calc-btn-eq">=</button>
+            </div>
+        </div>
+
+    </div>
+
+    <script>
+        let currentCategory = 'general'; 
+        let currentSubCategory = 'tile'; 
+        let currentUnit = 'cm';
+        let totalVal = 0; 
+        let currentRes = 0; 
+        let isWaiting = false; 
+        let history = []; 
+        let backupTotal = 0;
+        let backupHistory = [];
+
+        const lengthInput = document.getElementById('length');
+        const widthInput = document.getElementById('width');
+        const wageInput = document.getElementById('wage'); 
+        const discountInput = document.getElementById('discount');
+        const priceAddonsWrapper = document.getElementById('priceAddonsWrapper');
+        const tileExtraWrapper = document.getElementById('tileExtraWrapper');
+        const btnText = document.getElementById('btnText');
+        
+        const extraFields = {
+            silicone: document.getElementById('extraSilicone'),
+            leveling: document.getElementById('extraLeveling'),
+            strip: document.getElementById('extraStrip'),
+            glue: document.getElementById('extraGlue')
+        };
+
+        const resultDisplay = document.getElementById('result');
+        const totalDisplay = document.getElementById('totalDisplay');
+        const formulaText = document.getElementById('formulaText');
+        const unitLabels = document.querySelectorAll('.unit-label');
+        const addBtn = document.getElementById('addBtn');
+        const undoBtn = document.getElementById('undoBtn');
+        const restoreBtn = document.getElementById('restoreBtn');
+        const unitSuffix = document.getElementById('unitSuffix');
+        const totalSuffix = document.getElementById('totalSuffix');
+        const resultCard = document.getElementById('resultCard');
+        const unitWrapper = document.getElementById('unitWrapper');
+        const priceSubWrapper = document.getElementById('priceSubWrapper');
+        const labelL = document.getElementById('labelL');
+        const labelW = document.getElementById('labelW');
+        const resultLabel = document.getElementById('resultLabel');
+        const totalLabel = document.getElementById('totalLabel');
+        const customAlert = document.getElementById('customAlert');
+        const overlay = document.getElementById('overlay');
+
+        const unitBtns = { cm: document.getElementById('unitCm'), m: document.getElementById('unitM'), ft: document.getElementById('unitFt') };
+        const catBtns = { general: document.getElementById('catGeneral'), curtain: document.getElementById('catCurtain'), price: document.getElementById('catPrice') };
+        const subBtns = { tile: document.getElementById('subTile'), curtain: document.getElementById('subCurtain') };
+
+        function showAlert() { overlay.style.display = 'block'; customAlert.classList.add('show-animation'); }
+        function closeAlert() { customAlert.classList.remove('show-animation'); overlay.style.display = 'none'; }
+
+        function trySetCategory(cat) {
+            if (cat === currentCategory) return;
+            if (totalVal !== 0 || currentRes !== 0) { showAlert(); return; }
+            setCategory(cat);
+        }
+
+        function setCategory(cat) {
+            currentCategory = cat;
+            Object.values(catBtns).forEach(btn => btn.classList.remove('active-tab'));
+            catBtns[cat].classList.add('active-tab');
+
+            priceSubWrapper.classList.add('hidden');
+            priceAddonsWrapper.classList.add('hidden');
+            tileExtraWrapper.classList.add('hidden');
+            unitWrapper.style.display = 'block';
+            unitWrapper.style.opacity = '1';
+            unitWrapper.style.pointerEvents = 'auto';
+
+            if (cat === 'curtain') {
+                updateTheme('purple'); setUnit('ft'); 
+                unitWrapper.style.opacity = '0.5'; unitWrapper.style.pointerEvents = 'none';
+                unitSuffix.textContent = '才'; totalSuffix.textContent = '才';
+                labelL.firstChild.textContent = '高度 (高) '; labelW.firstChild.textContent = '寬度 ';
+                btnText.textContent = '確認累加';
+            } else if (cat === 'price') {
+                updateTheme('amber');
+                priceSubWrapper.classList.remove('hidden'); priceAddonsWrapper.classList.remove('hidden');
+                unitWrapper.style.display = 'none';
+                unitSuffix.textContent = '元'; totalSuffix.textContent = '元';
+                btnText.textContent = '確認';
+                setSubCategory(currentSubCategory);
+            } else {
+                updateTheme('blue');
+                unitSuffix.textContent = '坪'; totalSuffix.textContent = '坪';
+                labelL.firstChild.textContent = '長度 '; labelW.firstChild.textContent = '寬度 ';
+                btnText.textContent = '確認累加';
+                setUnit('cm'); 
+            }
+            updateUIStrings(); calculate();
+        }
+
+        function setSubCategory(sub) {
+            currentSubCategory = sub;
+            Object.values(subBtns).forEach(btn => { btn.classList.remove('active-tab'); btn.classList.add('text-gray-600'); });
+            subBtns[sub].classList.add('active-tab'); subBtns[sub].classList.remove('text-gray-600');
+
+            if (sub === 'tile') {
+                labelL.firstChild.textContent = '總坪數 '; labelW.firstChild.textContent = '每坪單價 ';
+                tileExtraWrapper.classList.remove('hidden');
+            } else {
+                labelL.firstChild.textContent = '總才數 '; labelW.firstChild.textContent = '每才單價 ';
+                tileExtraWrapper.classList.add('hidden');
+            }
+            unitLabels.forEach(el => el.textContent = '');
+            updateUIStrings(); calculate();
+        }
+
+        function updateTheme(color) {
+            const themes = {
+                blue: { bg: 'bg-blue-600/10', border: 'border-blue-400/20', text: 'text-blue-700', deep: 'text-blue-800', accent: 'text-blue-600' },
+                purple: { bg: 'bg-purple-600/10', border: 'border-purple-400/20', text: 'text-purple-700', deep: 'text-purple-800', accent: 'text-purple-600' },
+                amber: { bg: 'bg-amber-600/10', border: 'border-amber-400/20', text: 'text-amber-700', deep: 'text-amber-800', accent: 'text-amber-600' }
+            };
+            const t = themes[color];
+            resultCard.className = `mt-4 p-6 rounded-2xl border backdrop-blur-md transition-all duration-500 ${t.bg} ${t.border}`;
+            resultLabel.className = `text-xs font-bold uppercase tracking-wider ${t.text}`;
+            totalLabel.className = `text-xs font-bold uppercase tracking-wider ${t.text}`;
+            resultDisplay.className = `text-4xl font-black tracking-tighter sm:text-5xl ${t.deep}`;
+            unitSuffix.className = `text-lg font-bold ${t.deep}`;
+            totalDisplay.className = `text-2xl font-bold ${t.accent}`;
+            totalSuffix.className = `text-sm font-bold ${t.accent}`;
+        }
+
+        function setUnit(unit) {
+            currentUnit = unit;
+            Object.values(unitBtns).forEach(btn => { btn.classList.remove('active-tab'); btn.classList.add('text-gray-600'); });
+            unitBtns[unit].classList.add('active-tab'); unitBtns[unit].classList.remove('text-gray-600');
+            updateUIStrings(); calculate();
+        }
+
+        function updateUIStrings() {
+            if (currentCategory === 'price') {
+                formulaText.textContent = `算式：[(數量 × 單價) + 額外費用] - 折扣金額`;
+                unitLabels.forEach(el => el.textContent = '');
+                return;
+            }
+            const unitName = currentUnit === 'cm' ? '公分' : (currentUnit === 'm' ? '公尺' : '台尺');
+            unitLabels.forEach(el => el.textContent = unitName);
+            if (currentCategory === 'curtain') {
+                formulaText.textContent = '算式：(高[台尺]+1) × [(寬[台尺]×2)/5] (進位)';
+            } else {
+                if (currentUnit === 'cm') formulaText.textContent = '算式：(長 × 寬 × 0.3025) / 10000';
+                else if (currentUnit === 'm') formulaText.textContent = '算式：長 × 寬 × 0.3025';
+                else if (currentUnit === 'ft') formulaText.textContent = '算式：(長 × 寬) / 36';
+            }
+        }
+
+        function calculate() {
+            // 當前輸入數值
+            const l = parseFloat(lengthInput.value) || 0;
+            const w = parseFloat(widthInput.value) || 0;
+            const extra = parseFloat(wageInput.value) || 0;
+            const discAmount = parseFloat(discountInput.value) || 0; 
+            
+            // 只要有基本數據且處於等待狀態(或沒點過確認)，按鈕就會解鎖
+            if (l > 0 && w > 0) {
+                addBtn.disabled = false;
+            } else {
+                addBtn.disabled = true;
+            }
+            
+            // 如果剛點完確認(isWaiting為true)，現在輸入框動了，重設標記
+            if (isWaiting) {
+                isWaiting = false;
+            }
+
+            let res = 0;
+            if (l > 0 && w > 0) {
+                if (currentCategory === 'price') {
+                    let priceBase = (l * w) + extra;
+                    if (currentSubCategory === 'tile') {
+                        priceBase += (parseFloat(extraFields.silicone.value) || 0);
+                        priceBase += (parseFloat(extraFields.leveling.value) || 0);
+                        priceBase += (parseFloat(extraFields.strip.value) || 0);
+                        priceBase += (parseFloat(extraFields.glue.value) || 0);
+                    }
+                    res = priceBase - discAmount; 
+                } else if (currentCategory === 'curtain') {
+                    res = Math.ceil((l + 1) * ((w * 2) / 5));
+                } else {
+                    if (currentUnit === 'cm') res = (l * w * 0.3025) / 10000;
+                    else if (currentUnit === 'm') res = (l * w * 0.3025);
+                    else if (currentUnit === 'ft') res = (l * w) / 36;
+                }
+                currentRes = res;
+                resultDisplay.textContent = currentCategory === 'price' ? Math.round(res).toLocaleString() : Number(res.toFixed(3));
+            } else {
+                currentRes = 0;
+                resultDisplay.textContent = '0';
+            }
+        }
+
+        function addTotal() {
+            if (currentRes !== 0 || (lengthInput.value && widthInput.value)) {
+                // 單價計算模式下：不累加，總計 = 本次結果
+                if (currentCategory === 'price') {
+                    totalVal = currentRes;
+                    history = [currentRes]; // 更新歷史記錄為單一值
+                } else {
+                    // 其他模式：正常累加
+                    history.push(currentRes);
+                    totalVal += currentRes;
+                }
+                
+                updateDisplay();
+                
+                // 判斷是否為地磚類別
+                const isTilePrice = (currentCategory === 'price' && currentSubCategory === 'tile');
+                
+                // 如果不是地磚類，則清除輸入框；地磚類保留輸入數值
+                if (!isTilePrice) {
+                    lengthInput.value = ''; 
+                    widthInput.value = ''; 
+                    wageInput.value = '';
+                    Object.values(extraFields).forEach(field => field.value = '');
+                }
+                
+                // 按下確認後，按鈕反灰直到下次輸入變動
+                addBtn.disabled = true;
+                isWaiting = true; 
+                
+                // 單價模式不提供一步步回退，直接清空處理或僅回退一次
+                undoBtn.disabled = history.length === 0; 
+                restoreBtn.disabled = true;
+            }
+        }
+
+        function undoLast() {
+            if (history.length > 0) {
+                if (currentCategory === 'price') {
+                    totalVal = 0;
+                    history = [];
+                } else {
+                    totalVal -= history.pop();
+                    if (totalVal < 0) totalVal = 0;
+                }
+                updateDisplay();
+                currentRes = 0; resultDisplay.textContent = '0';
+                isWaiting = false;
+                undoBtn.disabled = history.length === 0;
+            }
+        }
+
+        function updateDisplay() {
+            totalDisplay.textContent = currentCategory === 'price' ? Math.round(totalVal).toLocaleString() : Number(totalVal.toFixed(3));
+        }
+
+        function resetFields() {
+            if (totalVal > 0 || history.length > 0) { backupTotal = totalVal; backupHistory = [...history]; restoreBtn.disabled = false; }
+            lengthInput.value = ''; widthInput.value = ''; wageInput.value = ''; discountInput.value = '';
+            Object.values(extraFields).forEach(field => field.value = '');
+            totalVal = 0; currentRes = 0; history = []; isWaiting = false;
+            addBtn.disabled = true; undoBtn.disabled = true;
+            totalDisplay.textContent = '0'; resultDisplay.textContent = '0';
+            calculate();
+        }
+
+        function restoreData() {
+            totalVal = backupTotal; history = [...backupHistory];
+            updateDisplay(); if (history.length > 0) undoBtn.disabled = false;
+            restoreBtn.disabled = true;
+        }
+
+        // 偵測所有輸入框變動以解鎖按鈕
+        [lengthInput, widthInput, wageInput, discountInput, ...Object.values(extraFields)].forEach(el => el.addEventListener('input', calculate));
+
+        let calcExpr = "";
+        const calcDisplay = document.getElementById('calcDisplay');
+        const calcHistory = document.getElementById('calcHistory');
+        function calcInput(char) {
+            const ops = ['+', '-', '*', '/', '%'];
+            if (ops.includes(char) && (calcExpr === "" || ops.includes(calcExpr.slice(-1)))) {
+                if (calcExpr !== "" && calcExpr !== "-") calcExpr = calcExpr.slice(0, -1) + char;
+                else if (char === '-') calcExpr = "-";
+            } else { calcExpr += char; }
+            updateCalcUI();
+        }
+        function calcClear() { calcExpr = ""; calcHistory.textContent = ""; calcDisplay.textContent = "0"; }
+        function calcToggleSign() { if (calcExpr.startsWith('-')) calcExpr = calcExpr.substring(1); else calcExpr = '-' + calcExpr; updateCalcUI(); }
         function calcEqual() { try {
             let result = eval(calcExpr);
             calcHistory.textContent = calcExpr.replace(/\*/g, '×').replace(/\//g, '÷') + " =";
@@ -8,3 +593,4 @@
     </script>
 </body>
 </html>
+
