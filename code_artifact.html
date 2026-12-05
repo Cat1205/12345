@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>家人雲端通知系統</title>
+    <!-- 引入 Tailwind CSS 進行快速排版 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Inter', 'Microsoft JhengHei', sans-serif; }
+    </style>
+
+    <!-- 引入 Firebase SDK (ES Module) -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
+        import { getDatabase, ref, push, onValue, set, remove } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
+
+        // ==========================================
+        // 【步驟 1】已填入你的專屬 Firebase 設定碼
+        // ==========================================
+        const firebaseConfig = {
+            apiKey: "AIzaSyCPdMSbhfGmOdK0F9xcwCwn0nJNf6VSwkI",
+            authDomain: "family-alert-1c5cf.firebaseapp.com",
+            databaseURL: "https://family-alert-1c5cf-default-rtdb.asia-southeast1.firebasedatabase.app",
+            projectId: "family-alert-1c5cf",
+            storageBucket: "family-alert-1c5cf.firebasestorage.app",
+            messagingSenderId: "1011746084079",
+            appId: "1:1011746084079:web:35ab0ac01cc0310b5d771a",
+            measurementId: "G-9PLQW5CRC2"
+        };
+
+        // 判斷是否已填入真實 Firebase 設定
+        const isConfigured = firebaseConfig.apiKey !== "YOUR_API_KEY";
+        let db;
+        let scheduledList = []; // 暫存排程清單
+
+        if (isConfigured) {
+            const app = initializeApp(firebaseConfig);
+            db = getDatabase(app);
+            document.getElementById('status-badge').innerText = '雲端已連線 (Firebase)';
+            document.getElementById('status-badge').className = 'px-3 py-1 text-xs font-semibold rounded-full bg-green-100 text-green-800';
+        }
+
+        // 請求瀏覽器原生彈窗通知權限
+        window.requestNotificationPermission = () => {
+            if (!("Notification" in window)) {
+                triggerPopup("系統提示", "您的瀏覽器不支援桌面彈窗通知，但仍可使用網頁內建提示框。");
+                return;
+            }
+            Notification.requestPermission().then(permission => {
+                if (permission === "granted") {
+                    triggerPopup("權限已開啟", "您現在可以接收即時的系統彈窗通知了！");
+                } else {
+                    triggerPopup("權限被拒絕", "請在瀏覽器網址列左側開啟通知權限。");
+                }
+            });
+        };
+
+        // 觸發彈窗通知（結合網頁內建橫幅與系統桌面通知）
+        function triggerPopup(title, body) {
+            // 1. 顯示網頁頂部自訂彈窗橫幅
+            const banner = document.getElementById('popup-banner');
+            document.getElementById('popup-title').innerText = title;
+            document.getElementById('popup-body').innerText = body;
+            banner.classList.remove('hidden', 'translate-y-[-100%]', 'opacity-0');
+            
+            // 2. 觸發瀏覽器原生系統彈窗
+            if ("Notification" in window && Notification.permission === "granted") {
+                new Notification(title, {
+                    body: body,
+                    icon: "https://cdn-icons-png.flaticon.com/512/1827/1827347.png"
+                });
+            }
+        }
+
+        window.closeBanner = () => {
+            const banner = document.getElementById('popup-banner');
+            banner.classList.add('hidden');
+        };
+
+        // 新增家人聯絡資訊
+        window.addFamilyMember = (e) => {
+            e.preventDefault();
+            const name = document.getElementById('member-name').value.trim();
+            const phone = document.getElementById('member-phone').value.trim();
+            if (!name || !phone) return;
+
+            const memberData = { name, phone, createdAt: Date.now() };
+
+            if (isConfigured) {
+                const membersRef = ref(db, 'family_members');
+                push(membersRef, memberData);
+            } else {
+                // 本地模擬模式
+                const list = JSON.parse(localStorage.getItem('family_members') || '[]');
+                memberData.id = 'local_' + Date.now();
+                list.push(memberData);
+                localStorage.setItem('family_members', JSON.stringify(list));
+                renderMembers(list);
+            }
+
+            document.getElementById('member-form').reset();
+        };
+
+        // 刪除家人資料
+        window.deleteMember = (id) => {
+            if (isConfigured) {
+                remove(ref(db, `family_members/${id}`));
+            } else {
+                let list = JSON.parse(localStorage.getItem('family_members') || '[]');
+                list = list.filter(item => item.id !== id);
+                localStorage.setItem('family_members', JSON.stringify(list));
+                renderMembers(list);
+            }
+        };
+
+        // 切換「立即發送」或「定時提醒」的顯示狀態
+        window.toggleScheduleInput = () => {
+            const mode = document.querySelector('input[name="send-mode"]:checked').value;
+            const timeWrapper = document.getElementById('schedule-time-wrapper');
+            const submitBtn = document.getElementById('submit-alert-btn');
+            const timeInput = document.getElementById('schedule-time');
+
+            if (mode === 'schedule') {
+                timeWrapper.classList.remove('hidden');
+                timeInput.required = true;
+                submitBtn.innerHTML = '⏰ 設定定時提醒';
+                submitBtn.className = 'w-full bg-amber-600 hover:bg-amber-700 text-white font-medium py-2 rounded-lg shadow transition';
+            } else {
+                timeWrapper.classList.add('hidden');
+                timeInput.required = false;
+                submitBtn.innerHTML = '🚀 立即發送彈窗通知';
+                submitBtn.className = 'w-full bg-red-600 hover:bg-red-700 text-white font-medium py-2 rounded-lg shadow transition';
+            }
+        };
+
+        // 發送通知（支援立即發送與定時排程）
+        window.sendNotification = (e) => {
+            e.preventDefault();
+            const target = document.getElementById('target-member').value;
+            const msg = document.getElementById('alert-message').value.trim();
+            const mode = document.querySelector('input[name="send-mode"]:checked').value;
+            if (!msg) return;
+
+            if (mode === 'schedule') {
+                const scheduleTimeVal = document.getElementById('schedule-time').value;
+                if (!scheduleTimeVal) return;
+
+                const triggerTimestamp = new Date(scheduleTimeVal).getTime();
+                if (triggerTimestamp <= Date.now()) {
+                    triggerPopup('設定錯誤', '請選擇未來的時間作為提醒時間！');
+                    return;
+                }
+
+                const scheduleData = {
+                    target,
+                    message: msg,
+                    triggerTimestamp,
+                    formattedTime: new Date(triggerTimestamp).toLocaleString('zh-TW', {
+                        month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'
+                    })
+                };
+
+                if (isConfigured) {
+                    push(ref(db, 'scheduled_alerts'), scheduleData);
+                } else {
+                    scheduleData.id = 'local_' + Date.now();
+                    scheduledList.push(scheduleData);
+                    localStorage.setItem('scheduled_alerts', JSON.stringify(scheduledList));
+                    renderSchedules(scheduledList);
+                }
+                triggerPopup('已加入排程', `將於 ${scheduleData.formattedTime} 提醒 ${target}`);
+            } else {
+                const payload = {
+                    target,
+                    message: msg,
+                    timestamp: new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })
+                };
+
+                if (isConfigured) {
+                    const alertRef = ref(db, 'latest_alert');
+                    set(alertRef, payload);
+                } else {
+                    triggerPopup(`給 ${target} 的通知`, msg);
+                    addLog(payload);
+                }
+            }
+
+            document.getElementById('alert-message').value = '';
+            document.getElementById('schedule-time').value = '';
+        };
+
+        // 刪除排程項目
+        window.deleteSchedule = (id) => {
+            if (isConfigured) {
+                remove(ref(db, `scheduled_alerts/${id}`));
+            } else {
+                scheduledList = scheduledList.filter(item => item.id !== id);
+                localStorage.setItem('scheduled_alerts', JSON.stringify(scheduledList));
+                renderSchedules(scheduledList);
+            }
+        };
+
+        // 渲染待發送排程清單
+        function renderSchedules(items) {
+            const listEl = document.getElementById('scheduled-list');
+            listEl.innerHTML = '';
+
+            if (items.length === 0) {
+                listEl.innerHTML = '<p class="text-xs text-gray-400 text-center py-2">目前沒有待發送的定時提醒</p>';
+                return;
+            }
+
+            // 依時間先後排序
+            items.sort((a, b) => a.triggerTimestamp - b.triggerTimestamp);
+
+            items.forEach(item => {
+                listEl.innerHTML += `
+                    <div class="flex justify-between items-center p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-sm">
+                        <div>
+                            <div class="flex items-center gap-2">
+                                <span class="text-xs font-bold bg-amber-200 text-amber-900 px-2 py-0.5 rounded">⏰ ${item.formattedTime}</span>
+                                <span class="font-semibold text-gray-700">${item.target}</span>
+                            </div>
+                            <p class="text-gray-600 mt-1 text-xs">${item.message}</p>
+                        </div>
+                        <button onclick="deleteSchedule('${item.id}')" class="text-xs text-red-500 hover:text-red-700 px-2 py-1 rounded hover:bg-red-50 transition" title="取消提醒">
+                            ✕ 取消
+                        </button>
+                    </div>
+                `;
+            });
+        }
+
+        // 每秒檢查是否有到期的定時提醒
+        setInterval(() => {
+            const now = Date.now();
+            scheduledList.forEach(item => {
+                if (now >= item.triggerTimestamp) {
+                    const payload = {
+                        target: item.target,
+                        message: `⏰ [定時提醒] ${item.message}`,
+                        timestamp: new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })
+                    };
+
+                    if (isConfigured) {
+                        // 移除已到期的雲端排程，並觸發最新通知
+                        remove(ref(db, `scheduled_alerts/${item.id}`));
+                        set(ref(db, 'latest_alert'), payload);
+                    } else {
+                        deleteSchedule(item.id);
+                        triggerPopup(`定時提醒：給 ${item.target}`, item.message);
+                        addLog(payload);
+                    }
+                }
+            });
+        }, 1000);
+
+        // 渲染家人列表與下拉選單
+        function renderMembers(members) {
+            const listEl = document.getElementById('member-list');
+            const selectEl = document.getElementById('target-member');
+            listEl.innerHTML = '';
+            selectEl.innerHTML = '<option value="全體家人">📢 全體家人</option>';
+
+            if (members.length === 0) {
+                listEl.innerHTML = '<p class="text-sm text-gray-400 text-center py-4">尚未新增任何家人號碼</p>';
+                return;
+            }
+
+            members.forEach(m => {
+                listEl.innerHTML += `
+                    <div class="flex justify-between items-center p-3 bg-gray-50 rounded-lg border border-gray-100">
+                        <div>
+                            <p class="font-semibold text-gray-800">${m.name}</p>
+                            <p class="text-sm text-gray-500">📱 ${m.phone}</p>
+                        </div>
+                        <button onclick="deleteMember('${m.id}')" class="text-red-500 hover:text-red-700 text-sm px-2 py-1 rounded hover:bg-red-50 transition">刪除</button>
+                    </div>
+                `;
+                selectEl.innerHTML += `<option value="${m.name} (${m.phone})">${m.name} - ${m.phone}</option>`;
+            });
+        }
+
+        // 紀錄歷史通知
+        function addLog(payload) {
+            const logEl = document.getElementById('notification-logs');
+            const item = `
+                <div class="p-3 bg-indigo-50/60 border-l-4 border-indigo-500 rounded-r-lg text-sm">
+                    <div class="flex justify-between text-xs text-gray-500 mb-1">
+                        <span class="font-semibold text-indigo-700">發送給：${payload.target}</span>
+                        <span>${payload.timestamp}</span>
+                    </div>
+                    <p class="text-gray-800">${payload.message}</p>
+                </div>
+            `;
+            logEl.insertAdjacentHTML('afterbegin', item);
+        }
+
+        // 初始化監聽
+        window.addEventListener('DOMContentLoaded', () => {
+            if (isConfigured) {
+                // 監聽家人名單變化
+                onValue(ref(db, 'family_members'), (snapshot) => {
+                    const data = snapshot.val();
+                    const members = data ? Object.entries(data).map(([id, val]) => ({ id, ...val })) : [];
+                    renderMembers(members);
+                });
+                // 監聽最新通知變化（跨裝置即時彈窗）
+                let isInitialLoad = true;
+                onValue(ref(db, 'latest_alert'), (snapshot) => {
+                    const data = snapshot.val();
+                    if (data && !isInitialLoad) {
+                        triggerPopup(`🔔 給 ${data.target} 的通知`, data.message);
+                        addLog(data);
+                    }
+                    isInitialLoad = false;
+                });
+                // 監聽定時排程清單
+                onValue(ref(db, 'scheduled_alerts'), (snapshot) => {
+                    const data = snapshot.val();
+                    scheduledList = data ? Object.entries(data).map(([id, val]) => ({ id, ...val })) : [];
+                    renderSchedules(scheduledList);
+                });
+            } else {
+                const list = JSON.parse(localStorage.getItem('family_members') || '[]');
+                renderMembers(list);
+                scheduledList = JSON.parse(localStorage.getItem('scheduled_alerts') || '[]');
+                renderSchedules(scheduledList);
+            }
+        });
+    </script>
+</head>
+<body class="bg-slate-100 min-h-screen text-gray-800 pb-12">
+
+    <!-- 頂部彈窗通知橫幅 -->
+    <div id="popup-banner" class="hidden fixed top-4 left-1/2 transform -translate-x-1/2 z-50 w-11/12 max-w-md bg-white border-l-4 border-red-500 shadow-2xl rounded-xl p-4 transition-all duration-300">
+        <div class="flex items-start justify-between">
+            <div class="flex items-center space-x-3">
+                <span class="text-2xl">🔔</span>
+                <div>
+                    <h4 id="popup-title" class="font-bold text-gray-900">新通知</h4>
+                    <p id="popup-body" class="text-sm text-gray-600 mt-0.5">通知內容顯示於此</p>
+                </div>
+            </div>
+            <button onclick="closeBanner()" class="text-gray-400 hover:text-gray-600 font-bold text-lg">&times;</button>
+        </div>
+    </div>
+
+    <!-- 主容器 -->
+    <div class="max-w-4xl mx-auto pt-8 px-4 space-y-6">
+        
+        <!-- 標題與狀態列 -->
+        <div class="bg-white p-6 rounded-2xl shadow-sm flex flex-col sm:flex-row justify-between items-center gap-4">
+            <div>
+                <h1 class="text-2xl font-bold text-gray-900">👨‍👩‍👧‍👦 家人雲端通知中心</h1>
+                <p class="text-sm text-gray-500 mt-1">儲存家人聯絡號碼，一鍵發送跨裝置即時彈窗提醒</p>
+            </div>
+            <div class="flex items-center gap-3">
+                <span id="status-badge" class="px-3 py-1 text-xs font-semibold rounded-full bg-amber-100 text-amber-800">
+                    本地模擬模式 (未連雲端)
+                </span>
+                <button onclick="requestNotificationPermission()" class="bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium px-4 py-2 rounded-lg shadow transition">
+                    🔔 開啟彈窗權限
+                </button>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <!-- 左側：家人通訊錄管理 -->
+            <div class="bg-white p-6 rounded-xl shadow-sm space-y-4">
+                <h2 class="text-lg font-bold text-gray-800 border-b pb-2">1. 儲存家人手機號碼</h2>
+                <form id="member-form" onsubmit="addFamilyMember(event)" class="space-y-3">
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">家人稱謂 / 姓名</label>
+                        <input type="text" id="member-name" required placeholder="例如：爸爸、媽媽、妹妹" class="mt-1 w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">手機號碼</label>
+                        <input type="tel" id="member-phone" required placeholder="例如：0912-345-678" class="mt-1 w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none">
+                    </div>
+                    <button type="submit" class="w-full bg-slate-800 hover:bg-slate-900 text-white font-medium py-2 rounded-lg transition">
+                        ➕ 儲存至雲端通訊錄
+                    </button>
+                </form>
+
+                <div class="pt-2">
+                    <h3 class="text-sm font-semibold text-gray-600 mb-2">已儲存的家人名單：</h3>
+                    <div id="member-list" class="space-y-2 max-h-60 overflow-y-auto">
+                        <!-- 動態生成 -->
+                    </div>
+                </div>
+            </div>
+
+            <!-- 右側：發送彈窗通知 -->
+            <div class="bg-white p-6 rounded-xl shadow-sm space-y-4">
+                <h2 class="text-lg font-bold text-gray-800 border-b pb-2">2. 發送彈窗通知</h2>
+                <form onsubmit="sendNotification(event)" class="space-y-3">
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">選擇接收對象</label>
+                        <select id="target-member" class="mt-1 w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none">
+                            <option value="全體家人">📢 全體家人</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">通知內容</label>
+                        <textarea id="alert-message" rows="2" required placeholder="輸入要提醒家人的事項（例如：記得帶傘、晚上回家吃飯）" class="mt-1 w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none"></textarea>
+                    </div>
+
+                    <!-- 發送模式切換：立即 vs 定時 -->
+                    <div class="pt-1">
+                        <label class="block text-sm font-medium text-gray-700 mb-1">發送時間設定</label>
+                        <div class="flex gap-4 text-sm">
+                            <label class="flex items-center gap-1.5 cursor-pointer">
+                                <input type="radio" name="send-mode" value="now" checked onchange="toggleScheduleInput()" class="text-indigo-600 focus:ring-indigo-500">
+                                <span>立即發送</span>
+                            </label>
+                            <label class="flex items-center gap-1.5 cursor-pointer">
+                                <input type="radio" name="send-mode" value="schedule" onchange="toggleScheduleInput()" class="text-amber-600 focus:ring-amber-500">
+                                <span>⏰ 指定時間提醒</span>
+                            </label>
+                        </div>
+                    </div>
+
+                    <!-- 日期時間選擇器（預設隱藏） -->
+                    <div id="schedule-time-wrapper" class="hidden">
+                        <label class="block text-xs font-medium text-amber-800 mb-1">選擇提醒日期與時間：</label>
+                        <input type="datetime-local" id="schedule-time" class="w-full px-3 py-2 border border-amber-300 bg-amber-50 rounded-lg focus:ring-2 focus:ring-amber-500 outline-none text-sm">
+                    </div>
+
+                    <button type="submit" id="submit-alert-btn" class="w-full bg-red-600 hover:bg-red-700 text-white font-medium py-2 rounded-lg shadow transition">
+                        🚀 立即發送彈窗通知
+                    </button>
+                </form>
+
+                <!-- 待發送排程區塊 -->
+                <div class="pt-2 border-t">
+                    <h3 class="text-sm font-semibold text-amber-700 mb-2">⏳ 待發送定時提醒：</h3>
+                    <div id="scheduled-list" class="space-y-2 max-h-36 overflow-y-auto">
+                        <!-- 動態生成 -->
+                    </div>
+                </div>
+
+                <div class="pt-2 border-t">
+                    <h3 class="text-sm font-semibold text-gray-600 mb-2">歷史通知紀錄：</h3>
+                    <div id="notification-logs" class="space-y-2 max-h-36 overflow-y-auto">
+                        <!-- 動態生成 -->
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+</body>
+</html>
